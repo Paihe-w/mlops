@@ -155,7 +155,8 @@ def train(data_path=DATA_PATH, tracking_uri=MLFLOW_TRACKING_URI, params=None, pr
         })
 
         fitted_pipe = model.regressor_ if params["log_target"] else model
-        coefficients = dict(zip(FEATURE_COLS, map(float, fitted_pipe.named_steps["regressor"].coef_), strict=True))
+        weights = fitted_pipe.named_steps["regressor"].coef_
+        coefficients = dict(zip(FEATURE_COLS, map(float, weights), strict=True))
         mlflow.log_dict(coefficients, "coefficients.json")
         with tempfile.TemporaryDirectory() as tmp:
             pred_path = Path(tmp) / "test_predictions.csv"
@@ -191,6 +192,8 @@ if __name__ == "__main__":
     parser.add_argument("--tracking-uri", default=MLFLOW_TRACKING_URI, help="Хранилище MLflow")
     parser.add_argument("--model", choices=("ridge", "linear"), default=PARAMS["model"])
     parser.add_argument("--alpha", type=float, default=PARAMS["alpha"], help="Коэффициент Ridge")
-    parser.add_argument("--no-promote", action="store_true", help="Зарегистрировать кандидата без смены алиаса")
+    parser.add_argument(
+        "--no-promote", action="store_true", help="Зарегистрировать кандидата без смены алиаса",
+    )
     args = parser.parse_args()
     train(args.data, args.tracking_uri, {"model": args.model, "alpha": args.alpha}, not args.no_promote)
