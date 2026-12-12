@@ -171,7 +171,7 @@
                         document.getElementById('response').innerText = 'Предсказана отрицательная цена.'
                     }
                } else {
-                    document.getElementById('response').innerText = 'Ошибка при обработке данных на сервере';
+                    document.getElementById('response').innerText = data.data || 'Ошибка при обработке данных на сервере';
                 }
                 
             })
@@ -194,7 +194,7 @@
         function renderListings(documents) {
             const container = document.getElementById('chatDocuments');
             container.innerHTML = '';
-            (documents || []).forEach(doc => {
+            (documents || []).forEach((doc, index) => {
                 const card = document.createElement('div');
                 card.className = 'listing-card';
 
@@ -207,12 +207,12 @@
 
                 const price = doc.price ? `${priceFormatter.format(doc.price)} ₽` : 'цена не указана';
                 const description = (doc.description || '').slice(0, 240);
-                const link = doc.url
+                const link = /^https?:\/\//i.test(doc.url || "")
                     ? `<a href="${escapeHtml(doc.url)}" target="_blank" rel="noopener">Открыть объявление</a>`
                     : '';
 
                 card.innerHTML = `
-                    <h4>${escapeHtml(doc.address || 'Адрес не указан')}</h4>
+                    <h4>${index + 1}. ${escapeHtml(doc.address || 'Адрес не указан')}</h4>
                     <div class="listing-meta">${escapeHtml(meta)}<br>${escapeHtml(price)}</div>
                     <div class="listing-desc">${escapeHtml(description)}${description.length === 240 ? '…' : ''}</div>
                     <div>${link}</div>

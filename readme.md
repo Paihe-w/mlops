@@ -24,24 +24,23 @@
 ### Как запустить
 1. Клонируйте репозиторий:
 ```bash
-git clone https://github.com/labintsev/mlops.git
+git clone https://github.com/Paihe-w/mlops.git
+cd mlops
 ```
 
 2. Создайте venv и установите зависимости:
 ```bash
 python -m venv venv
-venv/Scripts/activate
+source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-4. Запустите сервис (модель по умолчанию берётся из `MODEL_NAME` в `.env`)
+3. Запустите сервис с базовой моделью:
 ```sh
-python service/app.py
-# или с явным указанием модели из service/predict.py
 python service/app.py -m baseline_const
 ```
-Веб приложение доступно по ссылке `http://127.0.0.1:5000`
-API endpoint доступен  по ссылке `http://127.0.0.1:5000/api/numbers`
+Веб-интерфейс доступен на `http://127.0.0.1:5500`, API — на `POST /api/numbers`.
+После обучения можно выбрать `mlflow_champion` через параметр `-m` или переменную `MODEL_NAME`.
 
 Чтобы добавить новую модель, объявите функцию `def my_model(X): ...` в `service/predict.py`
 и зарегистрируйте её в словаре `MODELS` — после этого её можно выбрать через `-m` / `MODEL_NAME`.
@@ -113,27 +112,10 @@ dvc status
 * Этаж квартиры
 * Этажей в доме
 
-### RAG-чат по описаниям объявлений (Ollama + Haystack)
-Сервис умеет подбирать квартиры по текстовому описанию с помощью локальной LLM.
+### RAG-чат по описаниям объявлений
 
-1. Извлеките описания объявлений из `data/*.xlsx` в SQLite-базу:
-```bash
-python extract_descriptions.py
-# по умолчанию: features/listings.db, таблица listing_descriptions
-```
-2. Установите Ollama, запустите сервер и загрузите модели:
-```bash
-ollama serve
-ollama pull nomic-embed-text  # модель эмбеддингов для векторизации описаний
-ollama pull qwen3.8:latest    # LLM для генерации ответов (или укажите свою)
-```
-3. Запустите сервис и откройте `http://127.0.0.1:5500` — на странице появится окно чата
-   «Подбор квартиры по описанию». API: `POST /api/chat` с телом `{"question": "..."}`.
-
-Настройки моделей задаются в `.env` (`OLLAMA_URL`, `OLLAMA_EMBED_MODEL`, `OLLAMA_LLM_MODEL`,
-`LISTINGS_DB_PATH`, `RAG_TOP_K`). Описания векторизуются один раз при первом запросе,
-поиск и ответ выполняются локально в Ollama, логика RAG находится в `service/llm_chat.py`.
-
+Haystack ищет похожие квартиры в Chroma и передаёт их описания локальной модели Ollama.
+[Запуск и настройка RAG-чата](docs/rag.md).
 
 ## Содержание курса
 

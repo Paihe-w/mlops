@@ -16,3 +16,4 @@ mlflow>=3.0,<4
 ruff
 haystack-ai
 ollama-haystack
+chroma-haystack
