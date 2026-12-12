@@ -146,27 +146,26 @@ def main(folder: str, out_dir: str = "features",
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    files = glob.glob(os.path.join(folder, "*.xls*"))
+    files = sorted(
+        path for path in glob.glob(os.path.join(folder, "*.xls*"))
+        if not os.path.basename(path).startswith("~$")
+    )
     if not files:
-        print(f"В папке '{folder}' не найдено Excel-файлов.")
-        return
-
-    os.makedirs(out_dir, exist_ok=True)
+        raise SystemExit(f"В папке '{folder}' не найдено Excel-файлов.")
 
     all_frames = []
-    for f in files:
-        print(f"Обработка: {f}")
+    for path in files:
+        print(f"Обработка: {path}")
         try:
-            df = process_excel_file(f)
-            print(f"  → извлечено записей: {len(df)}")
-            if not df.empty:
-                all_frames.append(df)
-        except Exception as e:
-            print(f"  ⚠ ошибка: {e}")
+            df = process_excel_file(path)
+        except Exception as exc:
+            raise SystemExit(f"Не удалось прочитать '{path}': {exc}") from exc
+        print(f"  → извлечено записей: {len(df)}")
+        if not df.empty:
+            all_frames.append(df)
 
     if not all_frames:
-        print("Не удалось извлечь данные.")
-        return
+        raise SystemExit("Не удалось извлечь ни одной записи.")
 
     result = pd.concat(all_frames, ignore_index=True)
     result = result[RAW_COLUMNS]
@@ -177,11 +176,15 @@ def main(folder: str, out_dir: str = "features",
         if before != len(result):
             print(f"Удалено дублей по id: {before - len(result)}")
 
+    train_features = build_train_features(result)
+    if train_features.empty:
+        raise SystemExit("После проверки площади, этажности и цены не осталось строк для обучения.")
+
+    os.makedirs(out_dir, exist_ok=True)
     raw_path = os.path.join(out_dir, out_name)
     result.to_csv(raw_path, index=False, encoding="utf-8-sig")
     print(f"\nИтого сохранено {len(result)} строк в '{raw_path}'")
 
-    train_features = build_train_features(result)
     train_path = os.path.join(out_dir, train_name)
     train_features.to_csv(train_path, index=False, encoding="utf-8-sig")
     print(f"Признаки для train.py ({len(train_features)} строк) сохранены в '{train_path}'")
