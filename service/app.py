@@ -74,7 +74,8 @@ except ImportError as exc:
     LLM_IMPORT_ERROR = str(exc)
 
 # Значения из .env(.example) доступны llm_chat через переменные окружения
-for _key in ("OLLAMA_URL", "OLLAMA_EMBED_MODEL", "OLLAMA_LLM_MODEL", "LISTINGS_DB_PATH", "RAG_TOP_K"):
+for _key in ("OLLAMA_URL", "OLLAMA_EMBED_MODEL", "OLLAMA_LLM_MODEL", "LISTINGS_DB_PATH",
+             "RAG_INDEX_PATH", "RAG_TOP_K"):
     if config.get(_key):
         os.environ[_key] = config[_key]
 
@@ -270,6 +271,7 @@ def chat():
 
     if not question:
         return {"status": "error", "data": "Пустой вопрос"}, 400
+    question = question.strip()
     if llm_chat is None:
         return {"status": "error", "data": f"RAG-модуль недоступен: {LLM_IMPORT_ERROR}"}, 503
 
@@ -282,7 +284,7 @@ def chat():
         app.logger.exception("Chat failed")
         return {"status": "error", "data": f"Ошибка чата: {exc}"}, 500
 
-    app.logger.info(f"Chat question: {question} | docs: {len(result['documents'])}")
+    app.logger.info("RAG вернул объявлений: %d", len(result["documents"]))
     return {"status": "success", "data": result}
 
 

@@ -1,6 +1,6 @@
 """
 extract_descriptions.py — извлекает описания объявлений domclick из data/*.xlsx
-в SQLite-базу, удобную для загрузки документов в Haystack RAG.
+в SQLite и сохраняет векторный индекс Haystack RAG в Chroma.
 
 Каждое объявление становится документом: текст описания + метаданные
 (id, адрес, метро, комнаты, площадь, этаж, цена, ссылка).
@@ -17,6 +17,9 @@ import re
 import sqlite3
 import sys
 from datetime import datetime
+from pathlib import Path
+
+import dotenv
 
 import pandas as pd
 
@@ -178,11 +181,13 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def save_listings(listings: list[dict], db_path: str) -> int:
+def save_listings(listings: list[dict], db_path: str, *, replace: bool = False) -> int:
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with sqlite3.connect(db_path) as conn:
         init_db(conn)
+        if replace:
+            conn.execute("DELETE FROM listing_descriptions")
         conn.executemany(
             """
             INSERT INTO listing_descriptions
@@ -210,14 +215,17 @@ def save_listings(listings: list[dict], db_path: str) -> int:
     return len(listings)
 
 
-def main(data_dir: str = "data", db_path: str = DEFAULT_DB_PATH) -> None:
+def main(
+    data_dir: str = "data", db_path: str = DEFAULT_DB_PATH, index_dir: str | None = None,
+    *, skip_index: bool = False,
+) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    files = sorted(glob.glob(os.path.join(data_dir, "*.xls*")))
+    files = sorted(path for path in glob.glob(os.path.join(data_dir, "*.xlsx"))
+                   if not os.path.basename(path).startswith("~$"))
     if not files:
-        print(f"В папке '{data_dir}' не найдено Excel-файлов.")
-        return
+        raise SystemExit(f"В папке '{data_dir}' не найдено файлов XLSX.")
 
     # Дубли по id между файлами схлопываем, оставляя самое длинное описание
     unique: dict[str, dict] = {}
@@ -226,8 +234,7 @@ def main(data_dir: str = "data", db_path: str = DEFAULT_DB_PATH) -> None:
         try:
             listings = extract_listings_from_file(path)
         except Exception as exc:
-            print(f"  ⚠ ошибка: {exc}")
-            continue
+            raise SystemExit(f"Не удалось прочитать '{path}': {exc}") from exc
         print(f"  → найдено описаний: {len(listings)}")
         for item in listings:
             current = unique.get(item["id"])
@@ -235,16 +242,27 @@ def main(data_dir: str = "data", db_path: str = DEFAULT_DB_PATH) -> None:
                 unique[item["id"]] = item
 
     if not unique:
-        print("Не удалось извлечь описания.")
-        return
+        raise SystemExit("Не удалось извлечь описания.")
 
-    saved = save_listings(list(unique.values()), db_path)
+    saved = save_listings(list(unique.values()), db_path, replace=True)
     print(f"\nСохранено {saved} уникальных описаний в '{db_path}'")
+    if not skip_index:
+        from service.llm_chat import ChatError, build_index
+
+        directory = index_dir or os.getenv("RAG_INDEX_PATH") or str(Path(db_path).parent / "chroma")
+        try:
+            indexed = build_index(db_path, directory)
+        except ChatError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"Векторная база Chroma: {indexed} описаний в '{directory}'")
 
 
 if __name__ == "__main__":
+    dotenv.load_dotenv(".env")
     parser = argparse.ArgumentParser(description="Извлечение описаний объявлений в SQLite")
     parser.add_argument("--data-dir", default="data", help="Папка с Excel-выгрузками")
-    parser.add_argument("--db", default=DEFAULT_DB_PATH, help="Путь к SQLite-базе с описаниями")
+    parser.add_argument("--db", default=os.getenv("LISTINGS_DB_PATH", DEFAULT_DB_PATH), help="Путь к SQLite")
+    parser.add_argument("--index-dir", help="Каталог векторной базы Chroma")
+    parser.add_argument("--skip-index", action="store_true", help="Только извлечь строки в SQLite")
     args = parser.parse_args()
-    main(data_dir=args.data_dir, db_path=args.db)
+    main(args.data_dir, args.db, args.index_dir, skip_index=args.skip_index)
