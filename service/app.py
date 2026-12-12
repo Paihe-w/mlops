@@ -165,7 +165,8 @@ def get_dashboard_data(limit: int = 100) -> tuple[list[dict], dict]:
 
         rows = conn.execute(
             """
-            SELECT id, timestamp, model, status, raw_input, features, prediction, error, http_status, latency_ms
+            SELECT id, timestamp, model, status, raw_input, features, prediction, error,
+                   http_status, latency_ms
             FROM prediction_logs
             ORDER BY id DESC
             LIMIT ?
@@ -190,9 +191,10 @@ def get_dashboard_data(limit: int = 100) -> tuple[list[dict], dict]:
 
     latencies = sorted(row["latency_ms"] for row in rows if row["latency_ms"] is not None)
     http_codes = [row["http_status"] for row in rows if row["http_status"] is not None]
+    error_count = sum(code >= 500 for code in http_codes)
     stats = {
         "latency_p95_ms": latencies[ceil(0.95 * len(latencies)) - 1] if latencies else None,
-        "error_5xx_pct": 100 * sum(code >= 500 for code in http_codes) / len(http_codes) if http_codes else None,
+        "error_5xx_pct": 100 * error_count / len(http_codes) if http_codes else None,
         "measured_count": len(http_codes),
         "total": stats_row["total"] or 0,
         "ok_count": stats_row["ok_count"] or 0,
