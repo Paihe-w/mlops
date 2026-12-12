@@ -2,14 +2,16 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Логи предсказаний модели (SQLite)</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 24px; background: #f6f8fa; color: #24292f; }
     .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-    .cards { display: flex; gap: 16px; margin-bottom: 20px; }
+    .cards { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; }
     .card { background: #fff; padding: 14px 20px; border-radius: 8px; border: 1px solid #d0d7de; min-width: 160px; }
     .card .label { font-size: 12px; color: #57606a; }
     .card .val { font-size: 22px; font-weight: 600; margin-top: 4px; }
+    .log-table { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; border: 1px solid #d0d7de; font-size: 13px; }
     th, td { padding: 10px 12px; border-bottom: 1px solid #d0d7de; text-align: left; vertical-align: top; }
     th { background: #f0f3f6; font-weight: 600; }
@@ -45,8 +47,21 @@
       <div class="label">Средняя предсказанная цена</div>
       <div class="val">{{ "{:,.0f}".format(stats.avg_price).replace(",", " ") }} ₽</div>
     </div>
+    <div class="card">
+      <div class="label">p95 времени обработки (до 100 записей)</div>
+      <div class="val">
+        {{ "%.2f мс"|format(stats.latency_p95_ms) if stats.latency_p95_ms is not none else "—" }}
+      </div>
+    </div>
+    <div class="card">
+      <div class="label">Ответы 5xx ({{ stats.measured_count }} измерений)</div>
+      <div class="val">
+        {{ "%.1f%%"|format(stats.error_5xx_pct) if stats.error_5xx_pct is not none else "—" }}
+      </div>
+    </div>
   </div>
 
+  <div class="log-table">
   <table>
     <thead>
       <tr>
@@ -54,6 +69,7 @@
         <th>Время</th>
         <th>Модель</th>
         <th>Статус</th>
+        <th>Время обработки</th>
         <th>Вход (сырой запрос)</th>
         <th>Фичи на входе модели</th>
         <th>Выход модели</th>
@@ -71,7 +87,9 @@
           {% else %}
             <span class="badge-err">ERROR</span>
           {% endif %}
+          {% if r.http_status is not none %}{{ r.http_status }}{% endif %}
         </td>
+        <td>{{ "%.2f мс"|format(r.latency_ms) if r.latency_ms is not none else "—" }}</td>
         <td><code>{{ r.raw_input }}</code></td>
         <td>
           {% if r.features %}
@@ -92,12 +110,13 @@
       </tr>
       {% else %}
       <tr>
-        <td colspan="7" style="text-align:center; padding:24px; color:#57606a;">
+        <td colspan="8" style="text-align:center; padding:24px; color:#57606a;">
           Логов пока нет. Отправьте хотя бы один запрос на <code>/api/numbers</code>.
         </td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </body>
 </html>

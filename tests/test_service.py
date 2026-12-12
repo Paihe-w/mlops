@@ -140,3 +140,21 @@ def test_chat_reports_rag_errors(client, monkeypatch):
     )
     assert resp.status_code == 503
     assert "Ollama" in resp.get_json()["data"]
+
+
+def test_dashboard_records_http_errors_and_inference_latency(client, monkeypatch):
+    headers = {"Authorization": "Bearer test-ci-token"}
+    payload = {"area": 70, "total_floors": 9, "rooms": 4, "floor": 5}
+
+    def unavailable(rows):
+        assert rows[0][4] is True
+        raise RuntimeError("model server unavailable")
+
+    monkeypatch.setitem(flask_app.app.config, "predictor", unavailable)
+    assert client.post("/api/numbers", json={}, headers=headers).status_code == 400
+    assert client.post("/api/numbers", json=payload, headers=headers).status_code == 503
+    records, stats = flask_app.get_dashboard_data()
+    assert [row["http_status"] for row in records] == [503, 400]
+    assert stats["error_5xx_pct"] == 50
+    assert stats["latency_p95_ms"] >= 0
+    assert "50.0%" in client.get("/dashboard").get_data(as_text=True)
