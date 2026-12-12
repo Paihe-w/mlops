@@ -28,6 +28,9 @@ def ollama_stub(monkeypatch):
                     "model": payload["model"],
                     "message": {"role": "assistant", "content": "Подходит объявление 1."},
                     "done": True,
+                    "done_reason": "stop",
+                    "prompt_eval_count": 32,
+                    "eval_count": 9,
                 }
             else:
                 self.send_error(404)
