@@ -108,7 +108,8 @@ def load_documents(db_path: str | None = None) -> list[Document]:
             f"{row['description']}"
         )
         documents.append(Document(
-            id=row["id"], content=content, meta={key: value for key, value in meta.items() if value is not None},
+            id=row["id"], content=content,
+            meta={key: value for key, value in meta.items() if value is not None},
         ))
 
     if not documents:
@@ -134,7 +135,9 @@ def build_index(db_path: str | None = None, index_dir: str | None = None) -> int
             ),
         )
         store = ChromaDocumentStore(persist_path=str(directory / generation), distance_function="cosine")
-        index_pipeline.add_component("writer", DocumentWriter(document_store=store, policy=DuplicatePolicy.FAIL))
+        index_pipeline.add_component(
+            "writer", DocumentWriter(document_store=store, policy=DuplicatePolicy.FAIL),
+        )
         index_pipeline.connect("embedder.documents", "writer.documents")
         result = index_pipeline.run({"embedder": {"documents": documents}})
         count = result["writer"]["documents_written"]
@@ -203,7 +206,7 @@ class _RagEngine:
                 raise ChatError("Сначала создайте векторную базу: python extract_descriptions.py.") from exc
 
             if embed_model != cfg["embed_model"]:
-                raise ChatError("Модель эмбеддингов изменилась. Пересоберите индекс через extract_descriptions.py.")
+                raise ChatError("Модель эмбеддингов изменилась. Повторите python extract_descriptions.py.")
             index_path = directory / generation
             if not index_path.is_dir():
                 raise ChatError("Файлы Chroma не найдены. Повторите python extract_descriptions.py.")
@@ -214,7 +217,9 @@ class _RagEngine:
                 except ChatError:
                     raise
                 except Exception as exc:
-                    raise ChatError("Векторная база недоступна. Повторите python extract_descriptions.py.") from exc
+                    raise ChatError(
+                        "Векторная база недоступна. Повторите python extract_descriptions.py."
+                    ) from exc
                 self._index_key = key
             return self._rag_pipeline
 
