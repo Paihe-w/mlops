@@ -204,7 +204,7 @@ def process_numbers():
         floors_count = int(data["total_floors"])
         rooms_1 = int(data["rooms"]) == 1
         rooms_2 = int(data["rooms"]) == 2
-        rooms_3 = int(data["rooms"]) == 3
+        rooms_3 = int(data["rooms"]) >= 3
         first_floor = int(data["floor"]) == 1
         last_floor = int(data["floor"]) == floors_count
     except (ValueError, KeyError, TypeError) as exc:

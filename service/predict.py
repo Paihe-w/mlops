@@ -18,6 +18,7 @@ import dotenv
 import joblib
 import pandas as pd
 
+dotenv.load_dotenv('.env')
 dotenv.load_dotenv('.env.example')
 logger = logging.getLogger(__name__)
 
@@ -32,9 +33,12 @@ FEATURES = (
 )
 
 
+BASELINE_PRICE = 10_000_000
+
+
 def baseline_const():
     def const_predictor(X):
-        return [10_000_000 for _ in X]
+        return [BASELINE_PRICE for _ in X]
     return const_predictor
 
 
@@ -66,43 +70,25 @@ def _load_champion_from_mlflow():
 
     mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     client = MlflowClient()
-    model_uri = None
-
-    # 1. Сначала проверяем алиас (например, models:/LinReg@champion)
     try:
-        mv = client.get_model_version_by_alias(MLFLOW_MODEL_NAME, CHAMPION_TAG)
-        model_uri = f"models:/{MLFLOW_MODEL_NAME}@{CHAMPION_TAG}"
-        logger.info("Найдена модель %s по алиасу @%s (v%s)", MLFLOW_MODEL_NAME, CHAMPION_TAG, mv.version)
-    except MlflowException:
-        pass
-
-    # 2. Если алиаса нет — ищем среди тегов всех версий модели
-    if model_uri is None:
-        versions = client.search_model_versions(f"name='{MLFLOW_MODEL_NAME}'")
-        champion_versions = []
-        for v in versions:
-            logger.info("Версия %s модели %s: tags=%s", v.version, MLFLOW_MODEL_NAME, v.tags)
-            # Проверяем, встречается ли 'champion' в ключах или значениях тегов
-            has_tag = any(
-                k.lower() == CHAMPION_TAG.lower() and str(val).lower() in ("true", "1", "yes", "")
-                or str(val).lower() == CHAMPION_TAG.lower()
-                for k, val in v.tags.items()
-            )
-            if has_tag:
-                champion_versions.append(v)
-
-        if not champion_versions:
-            logger.warning(
-                "Модель '%s' с алиасом или тегом '%s' не найдена в MLflow",
-                MLFLOW_MODEL_NAME, CHAMPION_TAG,
-            )
-            return None
-
-        champion = max(champion_versions, key=lambda v: int(v.version))
-        model_uri = f"models:/{MLFLOW_MODEL_NAME}/{champion.version}"
-
-    logger.info("Загружаем champion-модель из MLflow: %s", model_uri)
-    loaded = mlflow.pyfunc.load_model(model_uri)
+        try:
+            model_version = client.get_model_version_by_alias(MLFLOW_MODEL_NAME, CHAMPION_TAG)
+        except MlflowException:
+            versions = client.search_model_versions(f"name='{MLFLOW_MODEL_NAME}'")
+            candidates = [
+                version for version in versions
+                if version.tags.get("stage") == CHAMPION_TAG
+                or str(version.tags.get(CHAMPION_TAG, "")).lower() in {"true", "1", "yes"}
+            ]
+            if not candidates:
+                logger.warning("В реестре нет модели %s с алиасом %s", MLFLOW_MODEL_NAME, CHAMPION_TAG)
+                return None
+            model_version = max(candidates, key=lambda version: int(version.version))
+        model_uri = f"models:/{MLFLOW_MODEL_NAME}/{model_version.version}"
+        loaded = mlflow.pyfunc.load_model(model_uri)
+    except MlflowException as exc:
+        logger.warning("Не удалось загрузить модель из MLflow: %s", exc)
+        return None
 
     def predictor(X):
         df = pd.DataFrame(X, columns=FEATURES)
