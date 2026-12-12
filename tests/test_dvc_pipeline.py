@@ -50,7 +50,8 @@ def test_dvc_restores_two_data_versions_and_reproduces_features(tmp_path):
             name: (source / "features" / name).read_bytes()
             for name in ("raw_features.csv", "train_features.csv")
         }
-        snapshots.append((run("git", "rev-parse", "HEAD", cwd=source), dataset.read_bytes(), expected_csvs, price))
+        commit = run("git", "rev-parse", "HEAD", cwd=source)
+        snapshots.append((commit, dataset.read_bytes(), expected_csvs, price))
 
     assert snapshots[0][1] != snapshots[1][1]
     for index, (commit, expected_xlsx, expected_csvs, price) in enumerate(snapshots):
