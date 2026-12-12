@@ -1,9 +1,11 @@
 import argparse
 from datetime import datetime
 import json
+from math import ceil, isfinite
 import os
 import sqlite3
 from logging.config import dictConfig
+from time import perf_counter
 
 from flask import Flask, render_template, request
 
@@ -38,6 +40,7 @@ import dotenv
 config = {
     **dotenv.dotenv_values('.env.example'),
     **{k: v for k, v in dotenv.dotenv_values('.env').items() if v is not None},
+    **os.environ,
 }
 
 from flask_cors import CORS
@@ -76,7 +79,7 @@ for _key in ("OLLAMA_URL", "OLLAMA_EMBED_MODEL", "OLLAMA_LLM_MODEL", "LISTINGS_D
         os.environ[_key] = config[_key]
 
 MODEL_NAME = config.get("MODEL_NAME", "baseline_const")
-DB_PATH = "service/predictions.db"
+DB_PATH = config.get("PREDICTIONS_DB_PATH", "service/predictions.db")
 
 app.config["model_name"] = MODEL_NAME
 app.config["predictor"] = None
@@ -84,7 +87,7 @@ app.config["predictor"] = None
 
 # ----------------------------- Работа с SQLite -----------------------------
 def get_db_connection() -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
@@ -93,6 +96,7 @@ def get_db_connection() -> sqlite3.Connection:
 def init_db():
     """Создает таблицу логов предсказаний в SQLite, если её еще нет."""
     with get_db_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS prediction_logs (
@@ -103,35 +107,44 @@ def init_db():
                 raw_input TEXT NOT NULL,
                 features TEXT,
                 prediction INTEGER,
-                error TEXT
+                error TEXT,
+                http_status INTEGER,
+                latency_ms REAL
             )
             """
         )
-        conn.commit()
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(prediction_logs)")}
+        for name, kind in (("http_status", "INTEGER"), ("latency_ms", "REAL")):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE prediction_logs ADD COLUMN {name} {kind}")
 
 
 def log_prediction(
     raw_input: dict,
     features: dict | None,
     output_price: int | None,
-    status: str,
+    http_status: int,
+    latency_ms: float,
     error: str | None = None,
 ):
     """Записывает вход и выход модели в SQLite."""
     with get_db_connection() as conn:
         conn.execute(
             """
-            INSERT INTO prediction_logs (timestamp, model, status, raw_input, features, prediction, error)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO prediction_logs
+                (timestamp, model, status, raw_input, features, prediction, error, http_status, latency_ms)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 app.config.get("model_name", MODEL_NAME),
-                status,
+                "success" if http_status == 200 else "error",
                 json.dumps(raw_input, ensure_ascii=False),
                 json.dumps(features, ensure_ascii=False) if features else None,
                 output_price,
                 error,
+                http_status,
+                latency_ms,
             ),
         )
         conn.commit()
@@ -152,7 +165,8 @@ def get_dashboard_data(limit: int = 100) -> tuple[list[dict], dict]:
 
         rows = conn.execute(
             """
-            SELECT id, timestamp, model, status, raw_input, features, prediction, error
+            SELECT id, timestamp, model, status, raw_input, features, prediction, error,
+                   http_status, latency_ms
             FROM prediction_logs
             ORDER BY id DESC
             LIMIT ?
@@ -171,9 +185,17 @@ def get_dashboard_data(limit: int = 100) -> tuple[list[dict], dict]:
             "features": json.loads(r["features"]) if r["features"] else None,
             "prediction": r["prediction"],
             "error": r["error"],
+            "http_status": r["http_status"],
+            "latency_ms": r["latency_ms"],
         })
 
+    latencies = sorted(row["latency_ms"] for row in rows if row["latency_ms"] is not None)
+    http_codes = [row["http_status"] for row in rows if row["http_status"] is not None]
+    error_count = sum(code >= 500 for code in http_codes)
     stats = {
+        "latency_p95_ms": latencies[ceil(0.95 * len(latencies)) - 1] if latencies else None,
+        "error_5xx_pct": 100 * error_count / len(http_codes) if http_codes else None,
+        "measured_count": len(http_codes),
         "total": stats_row["total"] or 0,
         "ok_count": stats_row["ok_count"] or 0,
         "avg_price": stats_row["avg_price"] or 0,
@@ -193,46 +215,51 @@ def index():
 @app.route("/api/numbers", methods=["POST"])
 @auth.login_required
 def process_numbers():
-    if app.config["predictor"] is None:
-        app.config["predictor"] = prediction_models.get_predictor(app.config["model_name"])
-
-    data = request.get_json()
-    app.logger.info(f"Request data: {data}")
-
-    try:
-        total_meters = float(data["area"])
-        floors_count = int(data["total_floors"])
-        rooms_1 = int(data["rooms"]) == 1
-        rooms_2 = int(data["rooms"]) == 2
-        rooms_3 = int(data["rooms"]) >= 3
-        first_floor = int(data["floor"]) == 1
-        last_floor = int(data["floor"]) == floors_count
-    except (ValueError, KeyError, TypeError) as exc:
-        log_prediction(raw_input=data or {}, features=None, output_price=None, status="error", error=str(exc))
-        return {"status": "error", "data": "Ошибка парсинга данных"}
-
-    features = {
-        "total_meters": total_meters,
-        "floors_count": floors_count,
-        "rooms_1": rooms_1,
-        "rooms_2": rooms_2,
-        "rooms_3": rooms_3,
-        "first_floor": first_floor,
-        "last_floor": last_floor,
-    }
-    row = [features[name] for name in prediction_models.FEATURES]
+    started = perf_counter()
+    payload = request.get_json(silent=True)
+    data = payload if isinstance(payload, dict) else {}
+    features = None
+    price = None
+    error = None
+    http_status = 200
 
     try:
-        price = app.config["predictor"]([row])[0]
-        price = int(price)
-    except NotImplementedError as exc:
-        app.logger.error(f"Model error: {exc}")
-        log_prediction(raw_input=data, features=features, output_price=None, status="error", error=str(exc))
-        return {"status": "error", "data": str(exc)}, 501
+        area = float(data["area"])
+        rooms = int(data["rooms"])
+        floor = int(data["floor"])
+        total_floors = int(data["total_floors"])
+        if not isfinite(area) or area <= 0 or rooms < 0 or not 1 <= floor <= total_floors:
+            raise ValueError("Недопустимые параметры квартиры")
+        features = {
+            "total_meters": area,
+            "floors_count": total_floors,
+            "rooms_1": rooms == 1,
+            "rooms_2": rooms == 2,
+            "rooms_3": rooms >= 3,
+            "first_floor": floor == 1,
+            "last_floor": floor == total_floors,
+        }
+    except (ValueError, KeyError, TypeError, OverflowError):
+        http_status = 400
+        error = "Проверьте площадь, число комнат, этаж и этажность."
+    else:
+        try:
+            if app.config["predictor"] is None:
+                app.config["predictor"] = prediction_models.get_predictor(app.config["model_name"])
+            row = [features[name] for name in prediction_models.FEATURES]
+            price = int(app.config["predictor"]([row])[0])
+        except NotImplementedError as exc:
+            http_status = 501
+            error = str(exc)
+        except Exception:
+            app.logger.exception("Ошибка модели оценки квартир")
+            http_status = 503
+            error = "Модель временно недоступна."
 
-    app.logger.info(f"Prediction: {price} | Features: {features}")
-    log_prediction(raw_input=data, features=features, output_price=price, status="success")
-
+    latency_ms = (perf_counter() - started) * 1000
+    log_prediction(data, features, price, http_status, latency_ms, error=error)
+    if error is not None:
+        return {"status": "error", "data": error}, http_status
     return {"status": "success", "data": price}
 
 
