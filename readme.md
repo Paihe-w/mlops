@@ -50,6 +50,56 @@ API endpoint доступен  по ссылке `http://127.0.0.1:5000/api/numb
 Для сбора данных используем [Instant data scraper](https://chromewebstore.google.com/detail/instant-data-scraper/ofaokhiedipichpaobibbnahnkdoiiah?pli=1)
 
 
+### Версионирование данных и подготовка признаков (DVC)
+
+Команды для macOS/Linux выполняются из корня репозитория в активном окружении Python.
+Для семинара 2 достаточно установить `python -m pip install dvc pandas openpyxl`.
+
+`data.dvc` хранит хеш исходной выгрузки курса. Сами рабочие Excel-файлы находятся в DVC-хранилище.
+В форке по умолчанию настроена папка `mlops-dvc-storage` рядом с каталогом репозитория.
+Новое локальное хранилище пустое. Если доступно общее хранилище с исходной версией данных,
+укажите его как локальную настройку и восстановите данные:
+
+```bash
+dvc remote add --local --default course /path/to/course-dvc-storage
+dvc pull data.dvc
+dvc repro prepare
+dvc status
+```
+
+Этап `prepare` читает `data/` и создаёт `features/raw_features.csv` и
+`features/train_features.csv`. Для новой выгрузки поместите Excel-файлы в `data/`, запустите
+`dvc add data`, `dvc repro prepare` и `dvc push`. Зафиксируйте `data.dvc` и `dvc.lock`
+в Git. `dvc remote list` показывает, куда отправятся файлы.
+
+#### Проверка на демонстрационной выгрузке
+
+В книге `tests/fixtures/listings_demo.xlsx` пять вымышленных строк, включая повтор объявления
+и запись без цены. В отдельном клоне можно сохранить эту версию в DVC, восстановить её из
+хранилища и проверить подготовку данных:
+
+```bash
+demo_dir=$(mktemp -d)
+git clone . "$demo_dir/mlops"
+cd "$demo_dir/mlops"
+mkdir -p data
+cp tests/fixtures/listings_demo.xlsx data/
+dvc add data
+dvc repro prepare
+dvc push data.dvc
+
+git add data.dvc dvc.lock
+git -c user.name="DVC Demo" -c user.email="dvc-demo@example.invalid" commit -m "Track demo data locally"
+git clone . "$demo_dir/restore"
+cd "$demo_dir/restore"
+dvc pull data.dvc
+dvc repro prepare
+dvc status
+```
+
+Результат — четыре уникальных объявления в `raw_features.csv` и три строки с ценой
+в `train_features.csv`. Демонстрационная книга предназначена для проверки конвейера.
+
 ### Признаки
 Используемые данные включают следующие характеристики:
 * Площадь жилья
